@@ -25,7 +25,8 @@ Then open http://localhost:8000.
 
 ## Add new knowledge
 
-Headings are circles. The text under the last heading is its card.
+Headings are nodes of the roadmap: click to expand, click again to reduce.
+The text under the last heading is its card.
 
 ```markdown
 # Modifiers
@@ -40,7 +41,7 @@ x a wrong example
 
 - `[W5]` is the week. `[next]` means not learned yet.
 - `{S …}`, `{FV …}` and `{M …}` colour the subject, verb and modifiers.
-- Keep one short rule per card and at most 6 circles per level.
+- Keep one short rule per card and at most 6 nodes per level.
 - Renaming a heading resets its saved progress, which lives only in your browser.
 
 ## Add new words

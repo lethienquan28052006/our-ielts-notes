@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const stage = $('#stage');
 const byId = new Map();
-let maps = [], here, week = '';
+let maps = [], here, week = ''; // here = the roadmap on screen
 
 /* ---------- saved progress (this browser only) ---------- */
 let status = {};
@@ -27,7 +27,7 @@ const inline = s => esc(s)
   .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
   .replace(/~~(.+?)~~/g, '<s>$1</s>')
   .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, t, id) => `<a href="#${encodeURIComponent(id)}">${t}</a>`);
-const items = lines => lines.filter(l => l.startsWith('- ')).map(l => `<li>${inline(l.slice(2))}</li>`).join('');
+const bullets = lines => lines.filter(l => l.startsWith('- ')).map(l => `<li>${inline(l.slice(2))}</li>`).join('');
 
 function cardBody(body) {
   const [front, more = ''] = body.split(/^---$/m).map(p => p.split('\n').map(l => l.trim()).filter(Boolean));
@@ -38,8 +38,8 @@ function cardBody(body) {
   if (more.length) {
     // no example on the front: the list is the content, so show it
     html += front.some(l => /^[>x] /.test(l))
-      ? `<details><summary>Thêm</summary><br><ul>${items(more)}</ul></details>`
-      : `<ul class="list">${items(more)}</ul>`;
+      ? `<details><summary>Thêm</summary><br><ul>${bullets(more)}</ul></details>`
+      : `<ul class="list">${bullets(more)}</ul>`;
   }
   return html;
 }
@@ -51,147 +51,287 @@ function wordBody(e) {
     + (e.example ? `<p class="eg">${esc(e.example)}</p>` : '');
 }
 
-/* ---------- map: one idea in the middle, its children around it ---------- */
+/* ---------- roadmap: click a node to expand it, click again to reduce it ---------- */
+const open = new Set();   // ids of expanded nodes
+const deckAt = {};        // which word each deck shows
+const items = new Map();  // what is on screen: key -> { el, x, y, w, h, ... }
 const colour = n => `--c:var(--c${n.colour});--t:var(--t${n.colour})`;
+const hasCard = n => n.deck || !n.children.length; // expands into a card, not into more nodes
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
-function drawMap(node, animate) {
-  const w = stage.clientWidth, h = stage.clientHeight, small = w < 700;
-  const D = small ? Math.min(100, h / 5) : Math.min(148, h / 4.2);
-  const C = small ? D * 1.25 : D * 1.35;
-  const rx = Math.min(w / 2 - D / 2 - (small ? 24 : 60), 390);
-  const ry = Math.min(h / 2 - D / 2 - 22, small ? 230 : 250);
-  const kids = node.children, n = kids.length;
-  const turn = n === 2 && !small ? Math.PI : n === 4 ? -Math.PI * .75 : -Math.PI / 2;
-  const at = (x, y, size, scale = 1) => `translate(${x - size / 2}px,${y - size / 2}px) scale(${scale})`;
-  const cx = w / 2, cy = h / 2;
-
-  stage.innerHTML = '<svg aria-hidden="true"></svg>';
-  const svg = stage.firstChild, moves = [];
-  const add = (el, x, y, size) => {
-    el.style.transform = animate ? at(cx, cy, size, .3) : at(x, y, size);
-    if (animate) el.style.opacity = 0;
-    moves.push([el, at(x, y, size)]);
-    stage.append(el);
-  };
-
-  kids.forEach((kid, i) => {
-    const a = turn + i * 2 * Math.PI / n;
-    const x = cx + rx * Math.cos(a), y = cy + ry * Math.sin(a);
-    const next = kid.tag === 'next', faded = next ? !!week : !inWeek(kid);
-    const el = document.createElement(next ? 'div' : 'button');
-    el.className = `disc ${next ? 'next' : statusOf(kid)} ${faded ? 'faded' : ''}`;
-    el.style.cssText = `${colour(kid)};width:${D}px;height:${D}px`;
-    el.innerHTML = `<span>${esc(kid.title)}</span>${next ? '<small>sắp có</small>' : ''}`;
-    if (!next) el.onclick = () => go(kid.id);
-    add(el, x, y, D);
-
-    // little buds show how much is inside
-    const out = Math.atan2(y - cy, x - cx);
-    kid.children.slice(0, 6).forEach((_, j, all) => {
-      const b = out + (j - (all.length - 1) / 2) * .26;
-      const bud = document.createElement('i');
-      bud.className = `bud ${faded ? 'faded' : ''}`;
-      bud.style.cssText = colour(kid);
-      add(bud, x + (D / 2 + 13) * Math.cos(b), y + (D / 2 + 13) * Math.sin(b), 9);
-    });
-
-    const bend = .12, mx = (cx + x) / 2 - (y - cy) * bend, my = (cy + y) / 2 + (x - cx) * bend;
-    svg.insertAdjacentHTML('beforeend',
-      `<path class="${faded ? 'faded' : ''}" d="M${cx} ${cy}Q${mx} ${my} ${x} ${y}" style="stroke:var(--c${kid.colour})"/>`);
-  });
-
-  const centre = document.createElement(node.parent ? 'button' : 'div');
-  centre.className = `disc centre ${node.parent ? 'tinted' : ''}`;
-  centre.style.cssText = `${colour(node)};width:${C}px;height:${C}px;transform:${at(cx, cy, C)}`;
-  centre.innerHTML = `<span>${esc(node.title)}</span>${node.parent ? '' : `<small>${inline(node.body)}</small>`}`;
-  if (node.parent) { centre.title = 'Quay lại'; centre.onclick = () => go(node.parent.id); }
-  stage.append(centre);
-
-  if (animate) {
-    const paths = [...svg.children];
-    paths.forEach(p => p.style.opacity = 0);
-    stage.offsetWidth; // start the transitions from the middle
-    moves.forEach(([el, t], i) => {
-      el.style.transitionDelay = i * 14 + 'ms';
-      el.style.transform = t;
-      el.style.opacity = '';
-    });
-    paths.forEach(p => p.style.opacity = '');
-    setTimeout(() => moves.forEach(([el]) => el.style.transitionDelay = ''), 700);
-  }
+function toggle(node) {
+  if (!node.parent) return reduceAll();
+  if (open.has(node.id)) open.delete(node.id);
+  else expand(node);
+  history.replaceState(null, '', '#' + encodeURIComponent(open.has(node.id) ? node.id : here.id));
+  layout(node);
 }
 
-/* ---------- card: the last level ---------- */
-function drawCard(node) {
-  const row = node.parent.children.filter(k => !k.children.length && k.tag !== 'next');
-  const i = row.indexOf(node), now = status[keyOf(node)] || 'new';
-  stage.innerHTML = `<div class="card" style="${colour(node)}"><article>
-    ${node.entry ? (node.entry.form ? `<h1>${esc(node.entry.form)}</h1>` : '') + wordBody(node.entry) : `<h1>${esc(node.title)}</h1>${cardBody(node.body)}`}
-    <div class="status" role="group" aria-label="Mức độ nhớ">
-      ${[['new', 'Mới'], ['learning', 'Đang học'], ['known', 'Đã nhớ']].map(([v, t]) =>
-        `<button data-v="${v}" aria-pressed="${v === now}">${t}</button>`).join('')}
-    </div>${node.parent.deck ? `<p class="count">${i + 1} / ${row.length}</p>` : ''}</article></div>`;
-  stage.querySelectorAll('.status button').forEach(b => b.onclick = () => {
-    setStatus(keyOf(node), b.dataset.v);
-    stage.querySelectorAll('.status button').forEach(o => o.setAttribute('aria-pressed', o === b));
+function expand(node) {
+  if (hasCard(node)) for (const id of open) if (hasCard(byId.get(id))) open.delete(id); // one card at a time keeps it light
+  open.add(node.id);
+  if (node.deck && !(node.id in deckAt)) // start at the first word you do not know yet
+    deckAt[node.id] = Math.max(0, node.children.findIndex(k => status[keyOf(k)] !== 'known'));
+}
+
+function reduceAll() {
+  open.clear();
+  history.replaceState(null, '', '#' + encodeURIComponent(here.id));
+  layout(here);
+}
+
+function nodeElement(n) {
+  const next = n.tag === 'next', el = document.createElement(next ? 'div' : 'button');
+  el.innerHTML = `<span>${esc(n.title)}${n.deck ? ` <small>${n.children.length}</small>` : ''}</span>`
+    + (next ? '<small>sắp có</small>' : '')
+    + (n.parent ? '' : `<small>${inline(n.body)}</small>`);
+  el.style.cssText = colour(n);
+  if (!next) el.onclick = () => toggle(n);
+  return el;
+}
+
+function dressNode(n, el, side) {
+  const next = n.tag === 'next', isOpen = open.has(n.id);
+  el.className = ['node', !n.parent ? 'root' : n.parent.parent ? 'pill' : 'branch', side < 0 ? 'left' : '',
+    next ? 'next' : statusOf(n), n.children.length ? 'more' : '', isOpen ? 'open' : '',
+    week && (next || !inWeek(n)) ? 'faded' : ''].join(' ');
+  if (!next && n.parent) el.setAttribute('aria-expanded', isOpen);
+}
+
+function fillCard(n, el) {
+  const at = deckAt[n.id], leaf = n.deck ? n.children[at] : n, now = status[keyOf(leaf)] || 'new';
+  if (el.dataset.leaf === leaf.id) return;
+  el.dataset.leaf = leaf.id;
+  el.style.cssText = colour(n);
+  el.innerHTML = (leaf.entry ? (leaf.entry.form ? `<p class="form">${esc(leaf.entry.form)}</p>` : '') + wordBody(leaf.entry) : cardBody(leaf.body))
+    + `<div class="status" role="group" aria-label="Mức độ nhớ">${[['new', 'Mới'], ['learning', 'Đang học'], ['known', 'Đã nhớ']]
+      .map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === now}">${t}</button>`).join('')}</div>`
+    + (n.deck ? `<div class="steps"><button class="prev" aria-label="Từ trước">‹</button><span>${at + 1} / ${n.children.length}</span><button class="nextcard" aria-label="Từ sau">›</button></div>` : '');
+  el.querySelectorAll('.status button').forEach(b => b.onclick = () => {
+    setStatus(keyOf(leaf), b.dataset.v);
+    el.querySelectorAll('.status button').forEach(o => o.setAttribute('aria-pressed', o === b));
+    layout();
   });
-  [['prev', '‹', row[i - 1], 'Thẻ trước'], ['nextcard', '›', row[i + 1], 'Thẻ sau']].forEach(([c, t, to, label]) => {
-    if (!to) return;
-    const b = document.createElement('button');
-    b.className = `step ${c}`; b.textContent = t; b.ariaLabel = label;
-    b.onclick = () => go(to.id);
-    stage.append(b);
+  el.querySelector('details')?.addEventListener('toggle', () => layout(n));
+  if (n.deck) [['.prev', -1], ['.nextcard', 1]].forEach(([c, d]) => {
+    const b = el.querySelector(c);
+    b.disabled = !n.children[at + d];
+    b.onclick = () => { deckAt[n.id] += d; layout(n); };
   });
+}
+
+/* Work out where everything goes, then glide there. `focus` is the node that was clicked:
+   it stays under the pointer when there is room, and what it opened is scrolled into view. */
+function layout(focus) {
+  const W = stage.clientWidth, H = stage.clientHeight, phone = W < 700;
+  stage.classList.toggle('phone', phone);
+  const seen = new Set(), canvas = $('#canvas');
+
+  const put = (key, make, parentKey) => {
+    let it = items.get(key);
+    if (!it || it.leaving) {
+      it?.el.remove(); it?.path?.remove();
+      it = { el: make(), key, fresh: true };
+      canvas.append(it.el);
+      items.set(key, it);
+    }
+    it.parentKey = parentKey;
+    seen.add(key);
+    return it;
+  };
+  const measure = it => { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; };
+
+  // 1. gather what is visible
+  const gather = (n, side, parentKey) => {
+    const it = put(n.id, () => nodeElement(n), parentKey);
+    dressNode(n, it.el, side);
+    measure(it);
+    const box = { n, it, side, kids: [], card: null };
+    if (open.has(n.id) && hasCard(n)) {
+      box.card = put(n.id + '#card', () => document.createElement('article'), n.id);
+      box.card.el.className = 'card';
+      fillCard(n, box.card.el);
+      measure(box.card);
+    } else if (!n.parent || open.has(n.id)) {
+      const half = Math.ceil(n.children.length / 2);
+      box.kids = n.children.map((k, i) => gather(k, n.parent ? side : i < half ? 1 : -1, n.id));
+    }
+    return box;
+  };
+  const root = gather(here, 1, null);
+  const order = b => b.kids.forEach((k, i) => { k.it.prevKey = i ? b.kids[i - 1].it.key : null; order(k); });
+  order(root);
+
+  // 2. place it
+  if (phone) {
+    let y = 12;
+    const place = (box, x) => {
+      box.it.tx = x; box.it.ty = y; y += box.it.h + 14;
+      if (box.card) { box.card.tx = 18; box.card.ty = y - 4; y += box.card.h + 14; }
+      box.kids.forEach(k => place(k, x + (box === root ? 46 : 26)));
+    };
+    place(root, 18);
+  } else {
+    const own = b => b.it.h + (b.card ? 10 + b.card.h : 0);
+    const gap = b => b === root ? 34 : 12;
+    const span = (list, g) => list.reduce((s, k) => s + tall(k), 0) + g * Math.max(0, list.length - 1);
+    const tall = b => b.tall ??= Math.max(own(b), span(b.kids, gap(b)));
+    const place = (b, edge, top) => { // edge = the side of the node that faces the middle
+      const s = b.side, w = b.it.w;
+      b.it.tx = s > 0 ? edge : edge - w;
+      b.it.ty = b.kids.length ? top + (tall(b) - b.it.h) / 2 : top + (tall(b) - own(b)) / 2;
+      if (b.card) { b.card.tx = s > 0 ? edge : edge - b.card.w; b.card.ty = b.it.ty + b.it.h + 10; }
+      let y = top + (tall(b) - span(b.kids, 12)) / 2;
+      b.kids.forEach(k => { place(k, edge + s * (w + 44), y); y += tall(k) + 12; });
+    };
+    root.it.tx = -root.it.w / 2; root.it.ty = -root.it.h / 2;
+    [1, -1].forEach(s => {
+      const list = root.kids.filter(k => k.side === s);
+      let y = -span(list, 34) / 2;
+      list.forEach((k, i) => {
+        const t = list.length > 1 ? 2 * i / (list.length - 1) - 1 : 0; // a gentle bow, like petals
+        place(k, s * (root.it.w / 2 + 64 + 56 * (1 - t * t)), y);
+        y += tall(k) + 34;
+      });
+    });
+  }
+
+  // 3. centre it on the canvas, or let the stage scroll when it is bigger
+  const live = [...seen].map(k => items.get(k));
+  const x0 = Math.min(...live.map(i => i.tx)), x1 = Math.max(...live.map(i => i.tx + i.w));
+  const y0 = Math.min(...live.map(i => i.ty)), y1 = Math.max(...live.map(i => i.ty + i.h));
+  const cw = phone ? W : Math.max(W, x1 - x0 + 80), ch = Math.max(H, y1 - y0 + (phone ? 24 : 48));
+  const dx = phone ? 0 : (cw - x1 - x0) / 2, dy = phone ? 0 : (ch - y1 - y0) / 2;
+  live.forEach(i => { i.tx += dx; i.ty += dy; });
+
+  const sx = stage.scrollLeft, sy = stage.scrollTop;
+  canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
+  let nx = sx, ny = sy;
+  const f = focus && items.get(focus.id);
+  if (f) {
+    if (!f.fresh) { nx = f.tx - (f.x - sx); ny = f.ty - (f.y - sy); }
+    const group = live.filter(i => i === f || i.parentKey === f.key);
+    const fit = (pos, lo, hi, view, first) => {
+      if (hi - pos > view - 24) pos = hi - view + 24;
+      return pos > first - 24 ? Math.min(pos, first - 24) : Math.min(pos, lo - 24);
+    };
+    const lo = k => Math.min(...group.map(i => i[k])), hi = (k, d) => Math.max(...group.map(i => i[k] + i[d]));
+    if (!phone) nx = hi('tx', 'w') - lo('tx') < W ? fit(nx, lo('tx'), hi('tx', 'w'), W, lo('tx')) : nx;
+    ny = hi('ty', 'h') - lo('ty') < H - 48 ? fit(ny, lo('ty'), hi('ty', 'h'), H, lo('ty')) : fit(ny, f.ty, f.ty + f.h, H, f.ty);
+  }
+  stage.scrollLeft = nx; stage.scrollTop = ny;
+  const mx = stage.scrollLeft - sx, my = stage.scrollTop - sy;
+
+  // 4. glide: new nodes grow out of their parent, closed ones go back into it
+  for (const [key, it] of items) {
+    const from = items.get(it.parentKey);
+    if (it.fresh) {
+      const p = from && !from.fresh ? from : null;
+      it.x = p ? p.x + (p.w - it.w) / 2 : it.tx; it.y = p ? p.y + (p.h - it.h) / 2 : it.ty;
+      if (p && p.moved) { it.x -= mx; it.y -= my; }
+      it.o = 0; it.to = 1; it.fresh = false;
+    }
+    if (!seen.has(key)) {
+      it.leaving = true; it.to = 0; it.el.inert = true;
+      let p = from; while (p && !seen.has(p.key)) p = items.get(p.parentKey);
+      it.tx = p ? p.tx + (p.w - it.w) / 2 : it.x; it.ty = p ? p.ty + (p.h - it.h) / 2 : it.y;
+    }
+    it.x += mx; it.y += my; it.moved = true;
+    it.fx = it.x; it.fy = it.y; it.fo = it.o;
+  }
+  items.forEach(it => it.moved = false);
+  $('#reduce').hidden = !open.size;
+  glide(phone);
+}
+
+let frame;
+function glide(phone) {
+  cancelAnimationFrame(frame);
+  const start = performance.now(), time = calm.matches ? 0 : 460;
+  const step = now => {
+    const t = time ? Math.min(1, Math.max(0, (now - start) / time)) : 1, e = 1 - (1 - t) ** 3;
+    items.forEach(it => {
+      it.x = it.fx + (it.tx - it.fx) * e; it.y = it.fy + (it.ty - it.fy) * e; it.o = it.fo + (it.to - it.fo) * e;
+      it.el.style.transform = `translate(${it.x}px,${it.y}px)`;
+      it.el.style.opacity = it.o === 1 ? '' : it.o;
+    });
+    items.forEach(it => drawLine(it, phone));
+    if (t < 1) frame = requestAnimationFrame(step);
+    else items.forEach((it, k) => { if (it.leaving) { it.el.remove(); it.path?.remove(); items.delete(k); } });
+  };
+  step(start);
+}
+
+function drawLine(it, phone) {
+  const p = items.get(it.parentKey);
+  if (!p || it.el.classList.contains('card')) return;
+  if (!it.path) {
+    it.path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    it.path.style.stroke = `var(--c${byId.get(it.key).colour})`;
+    $('#lines').append(it.path);
+  }
+  const y = it.y + it.h / 2, py = p.y + p.h / 2;
+  let d;
+  if (phone) {
+    const x = p.x + 18, r = Math.min(14, Math.max(0, y - py));
+    const before = items.get(it.prevKey); // continue the line of the node above, so lines never stack
+    const from = before ? Math.min(y - r, before.y + before.h / 2 - 14) : py;
+    d = `M${x} ${from}V${y - r}Q${x} ${y} ${x + r} ${y}H${it.x + 8}`;
+  } else {
+    const s = it.x + it.w / 2 > p.x + p.w / 2 ? 1 : -1;
+    const a = p.parentKey ? p.x + (s > 0 ? p.w : 0) : p.x + p.w / 2, b = it.x + (s > 0 ? 0 : it.w), m = (a + b) / 2;
+    d = `M${a} ${py}C${m} ${py} ${m} ${y} ${b} ${y}`;
+  }
+  it.path.setAttribute('d', d);
+  it.path.style.opacity = it.o * (it.el.classList.contains('faded') ? .1 : .4);
 }
 
 /* ---------- page ---------- */
-const go = id => { location.hash = encodeURIComponent(id); };
+const go = id => { if (decodeURIComponent(location.hash.slice(1)) === id) show(); else location.hash = encodeURIComponent(id); };
 
-function draw(animate) {
-  const path = [];
-  for (let n = here; n; n = n.parent) path.unshift(n);
-
+function drawBars() {
   $('#tabs').replaceChildren(...maps.map(m => {
     const b = document.createElement('button');
     b.textContent = m.id[0].toUpperCase() + m.id.slice(1);
-    if (m === path[0]) b.setAttribute('aria-current', 'page');
+    if (m === here) b.setAttribute('aria-current', 'page');
     b.onclick = () => go(m.id);
     return b;
   }));
-
-  $('#trail').replaceChildren(...path.slice(0, -1).filter(n => !n.deck).map((n, i, all) => {
-    const b = document.createElement('button');
-    b.textContent = (i ? '' : '← ') + n.title + (i < all.length - 1 ? '  ·' : '');
-    b.onclick = () => go(n.id);
-    return b;
-  }));
-
-  const tags = [...new Set(leaves(path[0]).map(l => l.tag).filter(Boolean))].sort();
-  if (week && !tags.includes(week)) week = '';
-  $('#weeks').hidden = false;
-  $('#weeks').replaceChildren(...(here.children.length ? tags : []).map(t => {
+  const tags = [...new Set(leaves(here).map(l => l.tag).filter(Boolean))].sort();
+  if (!tags.includes(week)) week = '';
+  $('#weeks').replaceChildren(...tags.map(t => {
     const b = document.createElement('button');
     b.textContent = t;
     b.setAttribute('aria-pressed', t === week);
-    b.onclick = () => { week = week === t ? '' : t; draw(false); };
+    b.onclick = () => { week = week === t ? '' : t; drawBars(); layout(); };
     return b;
   }));
-
-  here.children.length ? drawMap(here, animate) : drawCard(here);
 }
 
-function open() {
+/* The address points at a roadmap, or at one node of it: then the way to that node is expanded. */
+function show() {
   let id = '';
   try { id = decodeURIComponent(location.hash.slice(1)); } catch {}
-  const n = byId.get(id);
-  document.body.classList.toggle('at-intro', !n || n.tag === 'next');
-  if (!n || n.tag === 'next') return;
-  if (n.deck) { // a deck opens on the first word you do not know yet
-    const card = n.children.find(k => status[keyOf(k)] !== 'known') || n.children[0];
-    return location.replace('#' + encodeURIComponent(card.id));
+  let n = byId.get(id);
+  const intro = !n || n.tag === 'next';
+  document.body.classList.toggle('at-intro', intro);
+  if (intro) return;
+  if (n.parent?.deck) { deckAt[n.parent.id] = n.parent.children.indexOf(n); n = n.parent; }
+  let top = n;
+  while (top.parent) top = top.parent;
+  if (top !== here) {
+    here = top;
+    cancelAnimationFrame(frame);
+    items.clear();
+    $('#canvas').innerHTML = '<svg id="lines" aria-hidden="true"></svg>';
+    stage.scrollTo(0, 0);
+    drawBars();
   }
-  here = n;
-  draw(true);
+  if (n.parent) {
+    expand(n);
+    for (let p = n.parent; p.parent; p = p.parent) open.add(p.id);
+  }
+  layout(n.parent ? n : null);
 }
 
 /* ---------- search, with or without Vietnamese accents ---------- */
@@ -212,12 +352,20 @@ $('#search').onkeydown = e => { if (e.key === 'Enter') $('#results button')?.cli
 document.addEventListener('click', e => { if (!e.target.closest('header')) $('#results').hidden = true; });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#results').hidden) return closeSearch();
-  if (e.target.matches('input')) return;
-  if (document.body.classList.contains('at-intro')) return;
-  if (e.key === 'Escape' && here.parent) go((here.parent.deck ? here.parent.parent : here.parent).id);
-  if (e.key === 'ArrowLeft') $('.prev')?.click();
-  if (e.key === 'ArrowRight') $('.nextcard')?.click();
+  if (e.target.matches('input') || document.body.classList.contains('at-intro')) return;
+  const card = [...open].map(id => byId.get(id)).find(hasCard);
+  if (e.key === 'Escape' && card) toggle(card);
+  if (e.key === 'ArrowLeft') $('.card .prev')?.click();
+  if (e.key === 'ArrowRight') $('.card .nextcard')?.click();
 });
+
+/* drag the empty space to move around */
+let grab;
+stage.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button === 0 && !e.target.closest('.node,.card')) grab = [e.clientX + stage.scrollLeft, e.clientY + stage.scrollTop];
+});
+addEventListener('pointermove', e => { if (grab) stage.scrollTo(grab[0] - e.clientX, grab[1] - e.clientY); });
+addEventListener('pointerup', () => { grab = null; });
 
 function start(data) {
   maps = data;
@@ -226,11 +374,13 @@ function start(data) {
     n.children.forEach((k, i) => link(k, n, parent ? c : i % 6 + 1));
   };
   maps.forEach(m => link(m, null, 1));
-  addEventListener('hashchange', open);
-  addEventListener('resize', () => { if (here?.children.length) draw(false); });
+  addEventListener('hashchange', show);
+  addEventListener('resize', () => { if (here) layout(); });
+  document.fonts?.ready.then(() => { if (here) layout(); });
   $('#enter').onclick = () => go(maps[0].id);
   $('#home').onclick = () => { location.hash = ''; };
-  open();
+  $('#reduce').onclick = reduceAll;
+  show();
 }
 if (window.DATA) start(window.DATA);
 else fetch('data.json').then(r => r.json()).then(start)
