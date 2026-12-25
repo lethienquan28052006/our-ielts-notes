@@ -1,6 +1,6 @@
-# IELTS mind map
+# our-ielts-notes
 
-My IELTS notes as three light mind maps: Writing, Speaking and Vocab.
+Our IELTS notes as three light mind maps: Writing, Speaking and Vocab.
 
 ```
 content/          the notes, the only part to edit
