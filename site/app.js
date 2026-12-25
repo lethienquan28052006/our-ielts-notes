@@ -11,20 +11,22 @@ function setStatus(id, value) {
   if (value === 'new') delete status[id]; else status[id] = value;
   try { localStorage.setItem('ielts-status', JSON.stringify(status)); } catch {}
 }
+const keyOf = n => n.key || n.id; // one word can sit in several decks
 const leaves = n => n.children.length ? n.children.flatMap(leaves) : n.tag === 'next' ? [] : [n];
 function statusOf(n) {
-  const all = leaves(n).map(l => status[l.id]);
+  const all = leaves(n).map(l => status[keyOf(l)]);
   if (all.length && all.every(s => s === 'known')) return 'known';
   return all.some(Boolean) ? 'learning' : '';
 }
 const inWeek = n => !week || leaves(n).some(l => l.tag === week);
 
-/* ---------- small text format: **bold**, ~~wrong~~, {S ...} {FV ...} {M ...} ---------- */
+/* ---------- small text format: **bold**, [link](map/branch), ~~wrong~~, {S ...} {FV ...} {M ...} ---------- */
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const inline = s => esc(s)
   .replace(/\{(S|FV|M) ([^}]+)\}/g, '<span class="$1">$2</span>')
   .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-  .replace(/~~(.+?)~~/g, '<s>$1</s>');
+  .replace(/~~(.+?)~~/g, '<s>$1</s>')
+  .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, t, id) => `<a href="#${encodeURIComponent(id)}">${t}</a>`);
 const items = lines => lines.filter(l => l.startsWith('- ')).map(l => `<li>${inline(l.slice(2))}</li>`).join('');
 
 function cardBody(body) {
@@ -40,6 +42,13 @@ function cardBody(body) {
       : `<ul class="list">${items(more)}</ul>`;
   }
   return html;
+}
+
+function wordBody(e) {
+  return `<p class="rule">${esc(e.word)}</p>`
+    + (e.meaning ? `<p class="meaning">${esc(e.meaning)}</p>` : e.todo ? '<p class="meaning todo">Chưa có nghĩa</p>' : '')
+    + (e.pattern ? `<p class="pattern">${esc(e.pattern)}</p>` : '')
+    + (e.example ? `<p class="eg">${esc(e.example)}</p>` : '');
 }
 
 /* ---------- map: one idea in the middle, its children around it ---------- */
@@ -78,7 +87,7 @@ function drawMap(node, animate) {
 
     // little buds show how much is inside
     const out = Math.atan2(y - cy, x - cx);
-    kid.children.forEach((_, j, all) => {
+    kid.children.slice(0, 6).forEach((_, j, all) => {
       const b = out + (j - (all.length - 1) / 2) * .26;
       const bud = document.createElement('i');
       bud.className = `bud ${faded ? 'faded' : ''}`;
@@ -115,15 +124,15 @@ function drawMap(node, animate) {
 /* ---------- card: the last level ---------- */
 function drawCard(node) {
   const row = node.parent.children.filter(k => !k.children.length && k.tag !== 'next');
-  const i = row.indexOf(node), now = status[node.id] || 'new';
+  const i = row.indexOf(node), now = status[keyOf(node)] || 'new';
   stage.innerHTML = `<div class="card" style="${colour(node)}"><article>
-    <h1>${esc(node.title)}</h1>${cardBody(node.body)}
+    ${node.entry ? (node.entry.form ? `<h1>${esc(node.entry.form)}</h1>` : '') + wordBody(node.entry) : `<h1>${esc(node.title)}</h1>${cardBody(node.body)}`}
     <div class="status" role="group" aria-label="Mức độ nhớ">
       ${[['new', 'Mới'], ['learning', 'Đang học'], ['known', 'Đã nhớ']].map(([v, t]) =>
         `<button data-v="${v}" aria-pressed="${v === now}">${t}</button>`).join('')}
-    </div></article></div>`;
+    </div>${node.parent.deck ? `<p class="count">${i + 1} / ${row.length}</p>` : ''}</article></div>`;
   stage.querySelectorAll('.status button').forEach(b => b.onclick = () => {
-    setStatus(node.id, b.dataset.v);
+    setStatus(keyOf(node), b.dataset.v);
     stage.querySelectorAll('.status button').forEach(o => o.setAttribute('aria-pressed', o === b));
   });
   [['prev', '‹', row[i - 1], 'Thẻ trước'], ['nextcard', '›', row[i + 1], 'Thẻ sau']].forEach(([c, t, to, label]) => {
@@ -150,9 +159,9 @@ function draw(animate) {
     return b;
   }));
 
-  $('#trail').replaceChildren(...path.slice(0, -1).map((n, i) => {
+  $('#trail').replaceChildren(...path.slice(0, -1).filter(n => !n.deck).map((n, i, all) => {
     const b = document.createElement('button');
-    b.textContent = (i ? '' : '← ') + n.title + (i < path.length - 2 ? '  ·' : '');
+    b.textContent = (i ? '' : '← ') + n.title + (i < all.length - 1 ? '  ·' : '');
     b.onclick = () => go(n.id);
     return b;
   }));
@@ -175,7 +184,13 @@ function open() {
   let id = '';
   try { id = decodeURIComponent(location.hash.slice(1)); } catch {}
   const n = byId.get(id);
-  here = n && n.tag !== 'next' ? n : maps[0];
+  document.body.classList.toggle('at-intro', !n || n.tag === 'next');
+  if (!n || n.tag === 'next') return;
+  if (n.deck) { // a deck opens on the first word you do not know yet
+    const card = n.children.find(k => status[keyOf(k)] !== 'known') || n.children[0];
+    return location.replace('#' + encodeURIComponent(card.id));
+  }
+  here = n;
   draw(true);
 }
 
@@ -185,8 +200,8 @@ $('#search').oninput = e => {
   const q = plain(e.target.value.trim()), box = $('#results');
   box.hidden = !q;
   if (!q) return;
-  const text = n => plain(n.title + ' ' + n.body.replace(/\*\*|~~|\{(S|FV|M) |\}/g, ''));
-  const hits = [...byId.values()].filter(n => n.parent && n.tag !== 'next' && text(n).includes(q))
+  const text = n => plain(n.title + ' ' + (n.entry ? n.entry.meaning : '') + ' ' + n.body.replace(/\*\*|~~|\{(S|FV|M) |\}/g, ''));
+  const hits = [...byId.values()].filter(n => n.parent && !n.key && n.tag !== 'next' && text(n).includes(q))
     .sort((a, b) => plain(b.title).includes(q) - plain(a.title).includes(q)).slice(0, 6);
   box.innerHTML = hits.map(n => `<li><button data-id="${esc(n.id)}">${esc(n.title)}<small>${esc(n.parent.title)}</small></button></li>`).join('')
     || '<p>Chưa có trong ghi chú.</p>';
@@ -198,7 +213,8 @@ document.addEventListener('click', e => { if (!e.target.closest('header')) $('#r
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#results').hidden) return closeSearch();
   if (e.target.matches('input')) return;
-  if (e.key === 'Escape' && here.parent) go(here.parent.id);
+  if (document.body.classList.contains('at-intro')) return;
+  if (e.key === 'Escape' && here.parent) go((here.parent.deck ? here.parent.parent : here.parent).id);
   if (e.key === 'ArrowLeft') $('.prev')?.click();
   if (e.key === 'ArrowRight') $('.nextcard')?.click();
 });
@@ -211,7 +227,9 @@ function start(data) {
   };
   maps.forEach(m => link(m, null, 1));
   addEventListener('hashchange', open);
-  addEventListener('resize', () => { if (here.children.length) draw(false); });
+  addEventListener('resize', () => { if (here?.children.length) draw(false); });
+  $('#enter').onclick = () => go(maps[0].id);
+  $('#home').onclick = () => { location.hash = ''; };
   open();
 }
 if (window.DATA) start(window.DATA);

@@ -70,6 +70,7 @@ Tra công thức → dùng vào câu
 - consider sth / **doing** sth
 - apply **for** a position / **to** a company
 - make sb **do** sth
+- [Mở thẻ Verb pattern](vocab/verb-pattern)
 
 ## Collocation [W2]
 Vt + Object, cụm từ tự nhiên
@@ -77,3 +78,4 @@ Vt + Object, cụm từ tự nhiên
 ---
 - wear lipstick · make mistakes · do homework
 - conduct / carry out a survey
+- [Mở thẻ Collocation](vocab/collocation)

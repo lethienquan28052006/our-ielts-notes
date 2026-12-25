@@ -6,14 +6,16 @@ My IELTS notes as three light mind maps: Writing, Speaking and Vocab.
 content/          the notes, the only part to edit
   writing/        one file = one branch, _root.md = the middle circle
   speaking/
-  vocab/
+  vocab/          vocab.xlsx = the word bank
 scripts/build.py  notes -> site/data.json
 site/             the website: plain HTML, CSS and JS
 ```
 
-Still to come: the Excel vocab bank (`content/vocab/`) and automatic publishing to GitHub Pages.
-
 ## Preview
+
+```bash
+pip install openpyxl
+```
 
 ```bash
 python3 scripts/build.py && python3 -m http.server -d site
@@ -40,3 +42,14 @@ x a wrong example
 - `{S …}`, `{FV …}` and `{M …}` colour the subject, verb and modifiers.
 - Keep one short rule per card and at most 6 circles per level.
 - Renaming a heading resets its saved progress, which lives only in your browser.
+
+## Add new words
+
+Add a row to `content/vocab/vocab.xlsx`, in the sheet Vocabulary, Collocations or Verb Patterns.
+The TOPIC column decides which circle it goes to; empty means "Chung".
+Words without a meaning also appear under "Cần bổ sung" until you fill them in.
+
+## Publish
+
+Every push to `main` rebuilds the site (`.github/workflows/pages.yml`).
+Turn it on once: Settings → Pages → Source → GitHub Actions.
