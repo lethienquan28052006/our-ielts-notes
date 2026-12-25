@@ -21,8 +21,13 @@
   <input id="search" type="search" placeholder="Tìm" aria-label="Tìm trong mind map" autocomplete="off">
   <ul id="results" hidden></ul>
 </header>
-<main id="stage"><div id="canvas"></div></main>
+<main id="stage"><div id="sizer"><div id="canvas"></div></div></main>
 <footer>
+  <div id="zoom" role="group" aria-label="Thu phóng">
+    <button id="out" aria-label="Thu nhỏ">−</button>
+    <button id="fit" aria-label="Vừa màn hình" title="Vừa màn hình"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button>
+    <button id="in" aria-label="Phóng to">+</button>
+  </div>
   <button id="reduce" hidden>Thu gọn</button>
   <div id="weeks" role="group" aria-label="Lọc theo tuần"></div>
 </footer>

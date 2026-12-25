@@ -122,8 +122,9 @@ function fillCard(n, el) {
 
 /* Work out where everything goes, then glide there. `focus` is the node that was clicked:
    it stays under the pointer when there is room, and what it opened is scrolled into view. */
-function layout(focus) {
-  const W = stage.clientWidth, H = stage.clientHeight, phone = W < 700;
+function layout(focus, instant) {
+  const phone = stage.clientWidth < 700;
+  const W = stage.clientWidth / zoom, H = stage.clientHeight / zoom; // everything below is in unzoomed pixels
   stage.classList.toggle('phone', phone);
   const seen = new Set(), canvas = $('#canvas');
 
@@ -200,12 +201,16 @@ function layout(focus) {
   const live = [...seen].map(k => items.get(k));
   const x0 = Math.min(...live.map(i => i.tx)), x1 = Math.max(...live.map(i => i.tx + i.w));
   const y0 = Math.min(...live.map(i => i.ty)), y1 = Math.max(...live.map(i => i.ty + i.h));
-  const cw = phone ? W : Math.max(W, x1 - x0 + 80), ch = Math.max(H, y1 - y0 + (phone ? 24 : 48));
-  const dx = phone ? 0 : (cw - x1 - x0) / 2, dy = phone ? 0 : (ch - y1 - y0) / 2;
+  const cw = phone ? Math.max(W, stage.clientWidth) : Math.max(W, x1 - x0 + 80), ch = Math.max(H, y1 - y0 + (phone ? 24 : 48));
+  const dx = phone ? (cw - stage.clientWidth) / 2 : (cw - x1 - x0) / 2, dy = phone ? 0 : (ch - y1 - y0) / 2;
   live.forEach(i => { i.tx += dx; i.ty += dy; });
 
-  const sx = stage.scrollLeft, sy = stage.scrollTop;
+  view = { dx, dy, w: phone ? stage.clientWidth : x1 - x0 + 80, h: y1 - y0 + 48 };
+
+  const sx = stage.scrollLeft / zoom, sy = stage.scrollTop / zoom;
   canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
+  canvas.style.transform = `scale(${zoom})`;
+  $('#sizer').style.width = Math.floor(cw * zoom) + 'px'; $('#sizer').style.height = Math.floor(ch * zoom) + 'px';
   let nx = sx, ny = sy;
   const f = focus && items.get(focus.id);
   if (f) {
@@ -219,8 +224,8 @@ function layout(focus) {
     if (!phone) nx = hi('tx', 'w') - lo('tx') < W ? fit(nx, lo('tx'), hi('tx', 'w'), W, lo('tx')) : nx;
     ny = hi('ty', 'h') - lo('ty') < H - 48 ? fit(ny, lo('ty'), hi('ty', 'h'), H, lo('ty')) : fit(ny, f.ty, f.ty + f.h, H, f.ty);
   }
-  stage.scrollLeft = nx; stage.scrollTop = ny;
-  const mx = stage.scrollLeft - sx, my = stage.scrollTop - sy;
+  if (f) { stage.scrollLeft = nx * zoom; stage.scrollTop = ny * zoom; }
+  const mx = stage.scrollLeft / zoom - sx, my = stage.scrollTop / zoom - sy;
 
   // 4. glide: new nodes grow out of their parent, closed ones go back into it
   for (const [key, it] of items) {
@@ -241,13 +246,13 @@ function layout(focus) {
   }
   items.forEach(it => it.moved = false);
   $('#reduce').hidden = !open.size;
-  glide(phone);
+  glide(phone, instant);
 }
 
 let frame;
-function glide(phone) {
+function glide(phone, instant) {
   cancelAnimationFrame(frame);
-  const start = performance.now(), time = calm.matches ? 0 : 460;
+  const start = performance.now(), time = instant || calm.matches ? 0 : 460;
   const step = now => {
     const t = time ? Math.min(1, Math.max(0, (now - start) / time)) : 1, e = 1 - (1 - t) ** 3;
     items.forEach(it => {
@@ -285,6 +290,62 @@ function drawLine(it, phone) {
   it.path.setAttribute('d', d);
   it.path.style.opacity = it.o * (it.el.classList.contains('faded') ? .1 : .4);
 }
+
+/* ---------- zoom: buttons, pinch, Ctrl + wheel, or the + - 0 keys ---------- */
+let zoom = 1, view = { dx: 0, dy: 0, w: 1, h: 1 }, zoomFrame;
+const MIN = .4, MAX = 2;
+
+/* Whatever is at screen point (ax, ay) of the stage moves to (bx, by) at the new zoom. */
+function setZoom(z, ax = stage.clientWidth / 2, ay = stage.clientHeight / 2, bx = ax, by = ay) {
+  z = Math.min(MAX, Math.max(MIN, z));
+  const x = (stage.scrollLeft + ax) / zoom - view.dx, y = (stage.scrollTop + ay) / zoom - view.dy;
+  zoom = z;
+  layout(null, true);
+  stage.scrollLeft = (x + view.dx) * zoom - bx;
+  stage.scrollTop = (y + view.dy) * zoom - by;
+  $('#out').disabled = zoom <= MIN; $('#in').disabled = zoom >= MAX;
+}
+
+function glideZoom(to) {
+  cancelAnimationFrame(zoomFrame);
+  const from = zoom, start = performance.now(), time = calm.matches ? 0 : 220;
+  const step = now => {
+    const t = time ? Math.min(1, Math.max(0, (now - start) / time)) : 1;
+    setZoom(from + (to - from) * (1 - (1 - t) ** 3));
+    if (t < 1) zoomFrame = requestAnimationFrame(step);
+  };
+  step(start);
+}
+const zoomBy = d => glideZoom(Math.min(MAX, Math.max(MIN, zoom * d)));
+function zoomFit() { // whole roadmap on screen; press again for normal size
+  const fit = Math.max(MIN, Math.min(1, stage.clientWidth / view.w, stage.clientHeight / view.h));
+  glideZoom(Math.abs(zoom - fit) < .01 ? 1 : fit);
+}
+
+$('#in').onclick = () => zoomBy(1.25);
+$('#out').onclick = () => zoomBy(1 / 1.25);
+$('#fit').onclick = zoomFit;
+const inStage = (x, y) => { const r = stage.getBoundingClientRect(); return [x - r.left, y - r.top]; };
+stage.addEventListener('wheel', e => { // a trackpad pinch arrives as Ctrl + wheel
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  setZoom(zoom * Math.exp(-Math.max(-40, Math.min(40, e.deltaY)) * .008), ...inStage(e.clientX, e.clientY));
+}, { passive: false });
+let pinch;
+const fingers = e => {
+  const [a, b] = e.touches;
+  return { size: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), mid: inStage((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2) };
+};
+stage.addEventListener('touchstart', e => { pinch = e.touches.length === 2 ? fingers(e) : null; }, { passive: true });
+stage.addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const now = fingers(e);
+  setZoom(zoom * now.size / pinch.size, ...pinch.mid, ...now.mid);
+  pinch = now;
+}, { passive: false });
+stage.addEventListener('touchend', () => { pinch = null; });
+stage.addEventListener('gesturestart', e => e.preventDefault()); // Safari's own page zoom
 
 /* ---------- page ---------- */
 const go = id => { if (decodeURIComponent(location.hash.slice(1)) === id) show(); else location.hash = encodeURIComponent(id); };
@@ -355,6 +416,11 @@ document.addEventListener('keydown', e => {
   if (e.target.matches('input') || document.body.classList.contains('at-intro')) return;
   const card = [...open].map(id => byId.get(id)).find(hasCard);
   if (e.key === 'Escape' && card) toggle(card);
+  if (!e.ctrlKey && !e.metaKey) {
+    if (e.key === '+' || e.key === '=') zoomBy(1.25);
+    if (e.key === '-') zoomBy(1 / 1.25);
+    if (e.key === '0') zoomFit();
+  }
   if (e.key === 'ArrowLeft') $('.card .prev')?.click();
   if (e.key === 'ArrowRight') $('.card .nextcard')?.click();
 });
